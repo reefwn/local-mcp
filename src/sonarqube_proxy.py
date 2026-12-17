@@ -6,7 +6,7 @@ import httpx
 import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import Response, StreamingResponse
+from starlette.responses import Response
 from starlette.routing import Route
 
 _HOP_BY_HOP = frozenset(
@@ -57,20 +57,16 @@ def create_proxy_app(*, upstream_base: str, token: str) -> Starlette:
                 headers=headers,
                 content=body if body else None,
             )
-            upstream_resp = await client.send(upstream_req, stream=True)
-
-            async def body_stream():
-                try:
-                    async for chunk in upstream_resp.aiter_bytes():
-                        yield chunk
-                finally:
-                    await upstream_resp.aclose()
-
-            return StreamingResponse(
-                body_stream(),
-                status_code=upstream_resp.status_code,
-                headers=_response_headers(upstream_resp.headers),
-            )
+            upstream_resp = await client.send(upstream_req, stream=False)
+            try:
+                payload = upstream_resp.content
+                return Response(
+                    content=payload,
+                    status_code=upstream_resp.status_code,
+                    headers=_response_headers(upstream_resp.headers),
+                )
+            finally:
+                await upstream_resp.aclose()
 
     methods = ["GET", "POST", "DELETE", "OPTIONS", "HEAD"]
     return Starlette(

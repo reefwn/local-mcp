@@ -12,11 +12,7 @@ def test_proxy_injects_bearer_token():
     mock_resp = MagicMock()
     mock_resp.status_code = 200
     mock_resp.headers = httpx.Headers({"content-type": "text/plain"})
-
-    async def aiter_bytes():
-        yield b"ok"
-
-    mock_resp.aiter_bytes = aiter_bytes
+    mock_resp.content = b"ok"
     mock_resp.aclose = AsyncMock()
 
     async def fake_send(request, stream=True):
@@ -34,4 +30,31 @@ def test_proxy_injects_bearer_token():
         response = client.get("/health")
 
     assert response.status_code == 200
+    assert response.content == b"ok"
     assert captured["auth"] == "Bearer squ_secret"
+
+
+def test_proxy_forwards_large_json_body():
+    large = b"x" * 40_000
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.headers = httpx.Headers({"content-type": "application/json"})
+    mock_resp.content = large
+    mock_resp.aclose = AsyncMock()
+
+    async def fake_send(request, stream=True):
+        return mock_resp
+
+    mock_client = MagicMock()
+    mock_client.send = AsyncMock(side_effect=fake_send)
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=None)
+
+    app = create_proxy_app(upstream_base="http://sonar-backend", token="t")
+    with patch("src.sonarqube_proxy.httpx.AsyncClient", return_value=mock_client):
+        client = TestClient(app)
+        response = client.get("/mcp")
+
+    assert response.status_code == 200
+    assert len(response.content) == len(large)
